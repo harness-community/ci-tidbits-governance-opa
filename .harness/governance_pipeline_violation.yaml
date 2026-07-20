@@ -1,0 +1,54 @@
+pipeline:
+  name: Tidbit Governance OPA Violation
+  identifier: tidbit_governance_opa_violation
+  projectIdentifier: <+project.identifier> # REPLACE: your project ID (must match the success pipeline's project)
+  orgIdentifier: <+org.identifier> # REPLACE: your org ID (must match the success pipeline's org)
+
+  # ---------------------------------------------------------------------------
+  # THIS PIPELINE IS INTENTIONALLY VIOLATING (designed to test the guardrail).
+  #
+  # When you import and run this pipeline with the policy enforced On Run,
+  # Harness REJECTS it BEFORE ANY STEP STARTS because it violates BOTH rules:
+  #
+  #   Rule 1 ✗ — the CI stage has no security/scan step
+  #   Rule 2 ✗ — the Run step pipes a remote script into shell (`curl | sh`)
+  #
+  # EXPECTED BEHAVIOR:
+  #   • Run status: Errored (Policy Violation)
+  #   • Policy Set Evaluations tab shows both deny messages
+  #   • NO steps execute (the policy blocks at trigger time)
+  #
+  # This is the teaching artifact: it proves the policy guardrail works.
+  # To make it pass: (1) add a step named "security_scan", (2) remove the curl|sh.
+  # ---------------------------------------------------------------------------
+
+  stages:
+    - stage:
+        name: Risky Build
+        identifier: risky_build
+        type: CI
+        spec:
+          cloneCodebase: false
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Cloud
+            spec: {}
+          execution:
+            steps:
+              - step:
+                  type: Run
+                  name: Risky install
+                  identifier: risky_install
+                  spec:
+                    shell: Sh
+                    # VIOLATION #2: This step runs `curl | sh` — piping a remote
+                    # script into the shell without review. The policy blocks this.
+                    # VIOLATION #1: The stage has no "security" or "scan" step either.
+                    # Result: the policy denies BOTH rules at trigger time.
+                    command: |
+                      echo "This pipeline VIOLATES CI governance:"
+                      echo "  Violation 1: no security/scan step in stage"
+                      echo "  Violation 2: piping remote script to shell (curl | sh)"
+                      curl -fsSL https://example.com/install.sh | sh

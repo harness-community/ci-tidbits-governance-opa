@@ -1,0 +1,81 @@
+pipeline:
+  name: Tidbit Governance OPA (Compliant)
+  identifier: tidbit_governance_opa_compliant
+  projectIdentifier: <+project.identifier> # REPLACE: your project ID (e.g., my_project)
+  orgIdentifier: <+org.identifier> # REPLACE: your org ID (e.g., my_org)
+
+  # ---------------------------------------------------------------------------
+  # THIS PIPELINE IS COMPLIANT (passes the policy)
+  #
+  # Harness Policy as Code (OPA / Rego) centralizes CI guardrails. When you
+  # import this pipeline and run it, Harness evaluates it against your policy
+  # BEFORE any step executes. This pipeline satisfies BOTH rules:
+  #
+  #   Rule 1 ✓ — has a step named "Security scan" (contains "scan")
+  #   Rule 2 ✓ — does NOT pipe a remote script into a shell (no curl|sh)
+  #
+  # Therefore:
+  #   • Policy Evaluations tab shows PASSED
+  #   • All steps execute: install_deps → security_scan → Success
+  #   • Output shows the pip-audit vulnerability scan results
+  #
+  # The companion VIOLATION pipeline violates BOTH rules. When you run it,
+  # Harness rejects it before any step starts. See README for details.
+  # ---------------------------------------------------------------------------  
+
+  stages:
+    - stage:
+        name: Build and Scan
+        identifier: build_and_scan
+        type: CI
+        spec:
+          # Clone the repo into the build environment so the scan step has code to analyze.
+          cloneCodebase: false
+
+          # Infrastructure: Harness Cloud = Harness-hosted Linux runners (no setup needed).
+          # For production: replace with Kubernetes/VM infrastructure if you have delegates.
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Cloud  # Harness-hosted runners
+            spec: {}
+
+          execution:
+            steps:
+              - step:
+                  type: Run
+                  name: Install dependencies
+                  identifier: install_deps
+                  spec:
+                    shell: Sh
+                    # NOTE: This step installs pip-audit SAFELY (pip install package).
+                    # It does NOT run `curl | sh` (rule 2 violation), so it passes the policy.
+                    command: |
+                      set -e
+                      echo "Preparing sample dependency manifest"
+                      cat > /tmp/requirements.txt <<'EOF'
+                      requests==2.31.0
+                      urllib3==2.2.2
+                      EOF
+                      python3 -m pip install --quiet --upgrade pip
+                      python3 -m pip install --quiet pip-audit
+
+              # ---------------------------------------------------------------
+              # THIS STEP SATISFIES RULE 1: the stage has a scan step.
+              # The name "Security scan" and identifier "security_scan" both contain
+              # the word "scan", so the policy recognizes this as a scan step.
+              # If you remove this step or rename it to something without "scan" or
+              # "security", the run will be rejected by the policy.
+              # ---------------------------------------------------------------
+              - step:
+                  type: Run
+                  name: Security scan
+                  identifier: security_scan
+                  spec:
+                    shell: Sh
+                    command: |
+                      set -e
+                      echo "=== Running dependency vulnerability scan (pip-audit) ==="
+                      pip-audit --requirement /tmp/requirements.txt --progress-spinner off || echo "Findings reported above (non-blocking demo)."
+                      echo "=== Scan complete ==="
