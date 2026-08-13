@@ -2,11 +2,11 @@
 
 Enforce CI guardrails centrally with **Harness Policy as Code**: write an OPA
 **Rego** policy, group it into a **Policy Set**, bind that set to the **Pipeline**
-entity on the **On Run** event, and Harness will evaluate every pipeline run
-*before any step executes*. This tidbit teaches one atomic skill: **apply an OPA
+entity on the **On Save** event, and Harness will evaluate every pipeline save
+*before it can be stored*. This tidbit teaches one atomic skill: **apply an OPA
 policy that (1) requires a mandatory security/scan step and (2) blocks a risky
-`curl … | sh` command**, then watch a compliant pipeline pass and a violating
-pipeline get blocked.
+`curl … | sh` command**, then watch a compliant pipeline save successfully and a
+violating pipeline get blocked at save time.
 
 > This is the **CI** governance tidbit. A separate CD tidbit covers governance
 > for deploy stages (approval gates). Here the rules are CI-specific: scan steps
@@ -19,13 +19,13 @@ pipeline get blocked.
 - The Policy as Code model: **Policy** (one Rego rule) → **Policy Set** (group +
   entity + event + severity) → **enforcement** (On Save / On Run).
 - How to write a Rego `deny` rule against the expanded **pipeline** payload.
-- How a Policy Set on **On Run / Error and exit** blocks a non-compliant run.
+- How a Policy Set on **On Save / Error and exit** blocks a non-compliant pipeline before it can be saved.
 - Where to read the **policy evaluation** result for any run.
 
 ## How it works
 
 ```
- Pipeline run requested
+ Pipeline saved in Harness UI
           │
           ▼
  Harness OPA server evaluates Policy Set "CI Governance"  ◄── policies/ci_governance.rego
@@ -33,8 +33,8 @@ pipeline get blocked.
    ┌──────┴───────┐
  PASS            DENY (severity = Error)
    │               │
- steps run     run rejected, 0 steps execute
- (Success)     (Policy Set Evaluations panel shows why)
+ Save succeeds  Save rejected, pipeline cannot be stored
+ (runs normally) (Policy Set Evaluations panel shows why)
 ```
 
 The policy receives the full pipeline YAML as JSON under `input.pipeline`. Two
@@ -103,34 +103,32 @@ Back on the **Security and Governance** page → **Policy Sets** tab → **+ New
 - **Policy Set Name**: `Tidbit CI Governance OPA Set`
 - **Entity Type**: `Pipeline` (what does this policy apply to?)
 - **Deployment Type**: `All` (keep default)
-- **Event**: `On Run` (evaluate when a pipeline run is triggered; also available: `On Save` to gate at edit time)
+- **Event**: `On Save` (evaluate the policy when a pipeline is saved; violations are caught at edit time before anyone can run the pipeline)
 - **Continue** → **+ Add Policy** → select your policy (`Tidbit CI Governance OPA`) → Severity: **Error and exit** → **Apply** → **Finish**
 - Back in the Policy Sets list, confirm the **Enforced** toggle is **ON** (blue)
 
 **Scope note:** This Policy Set applies to **all** pipelines of type `Pipeline` in your scope. If you create it at **Project** level, it only affects that project's pipelines. Recommended for first tests.
 
-### 5. Import and run the compliant pipeline
+### 5. Import and save the compliant pipeline
 
 In Harness: **Pipelines** → **+ New** → **+ Import from YAML**.
 
 - Copy the full contents of `.harness/governance_pipeline_success.yaml`
-- Paste into the editor → **Import**
-- Click **Run** on the pipeline
-- When prompted, select branch **main**
-- Expected outcome:
+- Paste into the editor → **Import / Save**
+- Expected outcome on save:
   - ✓ **Policy Evaluations** tab shows **PASSED** (both rules satisfied)
-  - ✓ All steps execute: Install dependencies → Security scan → Success
+  - ✓ Pipeline is saved successfully
+  - ✓ Run it — all steps execute: Install dependencies → Security scan → Success
   - ✓ The scan runs `pip-audit` on the sample dependency list
 
-### 6. Import and run the violation pipeline (the guardrail test)
+### 6. Import and save the violation pipeline (the guardrail test)
 
 In Harness: **Pipelines** → **+ New** → **+ Import from YAML**.
 
 - Copy the full contents of `.harness/governance_pipeline_violation.yaml`
-- Paste into the editor → **Import**
-- Click **Run**
+- Paste into the editor → attempt to **Import / Save**
 - **Expected outcome (this is the teaching moment):**
-  - ✗ Run is **rejected BEFORE ANY STEP STARTS** (status: Errored / Policy Violation)
+  - ✗ Save is **rejected immediately** (status: Policy Violation)
   - ✗ **Policy Set Evaluations** panel displays both deny messages:
     ```
     CI stage 'risky_build' must contain a security/scan step
@@ -138,9 +136,9 @@ In Harness: **Pipelines** → **+ New** → **+ Import from YAML**.
     Run step 'risky_install' contains a risky 'pipe remote script to shell'
       command (e.g. curl | sh). Blocked by CI governance policy.
     ```
-  - ✗ **NO steps execute** — the policy stops the run cold.
+  - ✗ **Pipeline cannot be saved** — the policy blocks it before it ever reaches a runner.
 
-**Fix the violation:** Remove the `curl | sh` command from the YAML, add a scan step named "security_scan", re-import, and re-run — it will now pass.
+**Fix the violation:** Remove the `curl | sh` command from the YAML, add a scan step named "security_scan", and try to save again — it will now pass.
 
 ## Troubleshooting
 
@@ -148,14 +146,14 @@ In Harness: **Pipelines** → **+ New** → **+ Import from YAML**.
 |---------|-------|-----|
 | **"Policy as Code" not visible in Harness** | Not on Enterprise tier or no Governance permission | Use an account with Policy as Code licensed and assigned to you |
 | **Compliant pipeline gets blocked anyway** | Scan step name doesn't contain "scan" or "security" | Rename the step or its identifier to include one of those keywords. Rule is exact: check the YAML identifier field. |
-| **Violating pipeline runs successfully (shouldn't)** | Policy Set not enforced or wrong severity | Check: (1) Policy Set **Enforced** toggle is ON, (2) Severity is **Error and exit** (not Warn), (3) Event is **On Run** (not On Save) |
+| **Violating pipeline saves successfully (shouldn't)** | Policy Set not enforced or wrong severity | Check: (1) Policy Set **Enforced** toggle is ON, (2) Severity is **Error and exit** (not Warn), (3) Event is **On Save** |
 | **Org / project identifier errors on import** | YAML has placeholder IDs like `<+project.identifier>` | Replace with actual IDs. Find them: **Project Settings** (bottom-left) → Identifier; or **Org Settings** → Identifier |
-| **Policy evaluation not shown in run details** | Policy Set not attached to your project's Pipeline entity | Verify: **Security and Governance** → **Policy Sets** → your set → **Enforced** ON. Try scope: Project level first, not Account. |
+| **Policy evaluation not shown on save** | Policy Set not attached to your project's Pipeline entity | Verify: **Security and Governance** → **Policy Sets** → your set → **Enforced** ON and Event is **On Save**. Try scope: Project level first, not Account. |
 
 ## Make it stricter (optional)
 
-- Add `On Save` to the Policy Set so violations are caught when authors save,
-  not just at run.
+- Add `On Run` to the Policy Set as well for defence in depth — violations are
+  caught both at save time and at run time.
 - Extend Rule 2 to block other patterns (e.g. `chmod 777`, hardcoded secrets,
   `latest` image tags).
 - Require a *specific* native scan step type (e.g. an STO `Aqua`/`Snyk` step)
