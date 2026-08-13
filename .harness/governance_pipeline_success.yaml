@@ -1,5 +1,5 @@
 pipeline:
-  name: Tidbit Governance OPA (Compliant)
+  name: Tidbit Governance OPA Compliant
   identifier: tidbit_governance_opa_compliant
   projectIdentifier: <+project.identifier> # REPLACE: your project ID (e.g., my_project)
   orgIdentifier: <+org.identifier> # REPLACE: your org ID (e.g., my_org)
